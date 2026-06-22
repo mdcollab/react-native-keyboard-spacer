@@ -1,17 +1,12 @@
-/**
- * Created by andrewhurst on 10/5/15.
- */
-import React, { Component } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Dimensions,
   Keyboard,
   LayoutAnimation,
-  View,
-  Dimensions,
   Platform,
-  StyleSheet
+  StyleSheet,
+  View,
 } from 'react-native';
-import {ViewPropTypes} from 'deprecated-react-native-prop-types'
-import PropTypes from 'prop-types';
 
 const styles = StyleSheet.create({
   container: {
@@ -21,88 +16,85 @@ const styles = StyleSheet.create({
   },
 });
 
-export default class KeyboardSpacer extends Component {
-  static propTypes = {
-    topSpacing: PropTypes.number,
-    onToggle: PropTypes.func,
-    style: ViewPropTypes.style,
-    animationConfig: PropTypes.object,
-  };
+const DEFAULT_ANIMATION_CONFIG = {
+  duration: 500,
+  create: {
+    duration: 300,
+    type: LayoutAnimation.Types.easeInEaseOut,
+    property: LayoutAnimation.Properties.opacity,
+  },
+  update: {
+    type: LayoutAnimation.Types.spring,
+    springDamping: 200,
+  },
+};
 
-  static defaultProps = {
-    topSpacing: 0,
-    // From: https://medium.com/man-moon/writing-modern-react-native-ui-e317ff956f02
-    animationConfig: {
-      duration: 500,
-      create: {
-        duration: 300,
-        type: LayoutAnimation.Types.easeInEaseOut,
-        property: LayoutAnimation.Properties.opacity
-      },
-      update: {
-        type: LayoutAnimation.Types.spring,
-        springDamping: 200
-      }
-    },
-    onToggle: () => null,
-  };
+const noop = () => null;
 
-  constructor(props, context) {
-    super(props, context);
-    this.state = {
-      keyboardSpace: 0,
-      isKeyboardOpened: false
-    };
-    this._listeners = null;
-    this.updateKeyboardSpace = this.updateKeyboardSpace.bind(this);
-    this.resetKeyboardSpace = this.resetKeyboardSpace.bind(this);
+function getKeyboardSpace(frames, topSpacing) {
+  if (!frames || !frames.endCoordinates) {
+    return null;
   }
 
-  componentDidMount() {
+  const screenHeight = Dimensions.get('window').height;
+  const screenWidth = Dimensions.get('window').width;
+  const inPortrait = Math.abs(screenWidth - frames.endCoordinates.width) < 5;
+  const effectiveScreenHeight = inPortrait ? screenHeight : screenWidth;
+
+  return effectiveScreenHeight - frames.endCoordinates.screenY + topSpacing;
+}
+
+export default function KeyboardSpacer({
+  topSpacing = 0,
+  onToggle = noop,
+  style,
+  animationConfig = DEFAULT_ANIMATION_CONFIG,
+}) {
+  const [keyboardSpace, setKeyboardSpace] = useState(0);
+  const isKeyboardOpenedRef = useRef(false);
+
+  const setKeyboardState = useCallback(
+    (isKeyboardOpened, nextKeyboardSpace) => {
+      if (isKeyboardOpenedRef.current !== isKeyboardOpened) {
+        LayoutAnimation.configureNext(animationConfig);
+        isKeyboardOpenedRef.current = isKeyboardOpened;
+      }
+
+      setKeyboardSpace(nextKeyboardSpace);
+      onToggle(isKeyboardOpened, nextKeyboardSpace);
+    },
+    [animationConfig, onToggle],
+  );
+
+  const updateKeyboardSpace = useCallback(
+    frames => {
+      const nextKeyboardSpace = getKeyboardSpace(frames, topSpacing);
+
+      if (nextKeyboardSpace == null) {
+        return;
+      }
+
+      setKeyboardState(true, nextKeyboardSpace);
+    },
+    [setKeyboardState, topSpacing],
+  );
+
+  const resetKeyboardSpace = useCallback(() => {
+    setKeyboardState(false, 0);
+  }, [setKeyboardState]);
+
+  useEffect(() => {
     const updateListener = Platform.OS === 'android' ? 'keyboardDidShow' : 'keyboardWillShow';
     const resetListener = Platform.OS === 'android' ? 'keyboardDidHide' : 'keyboardWillHide';
-    this._listeners = [
-      Keyboard.addListener(updateListener, this.updateKeyboardSpace),
-      Keyboard.addListener(resetListener, this.resetKeyboardSpace)
+    const subscriptions = [
+      Keyboard.addListener(updateListener, updateKeyboardSpace),
+      Keyboard.addListener(resetListener, resetKeyboardSpace),
     ];
-  }
 
-  componentWillUpdate(props, state) {
-    if (state.isKeyboardOpened !== this.state.isKeyboardOpened) {
-      LayoutAnimation.configureNext(props.animationConfig);
-    }
-  }
+    return () => {
+      subscriptions.forEach(subscription => subscription.remove());
+    };
+  }, [resetKeyboardSpace, updateKeyboardSpace]);
 
-  componentWillUnmount() {
-    this._listeners.forEach(listener => listener.remove());
-  }
-
-  updateKeyboardSpace(frames) {
-    if (!frames.endCoordinates) {
-      return;
-    }
-
-    const screenHeight = Dimensions.get('window').height;
-    const screenWidth = Dimensions.get('window').width;
-    const inPortrait = Math.abs(screenWidth - frames.endCoordinates.width) < 5;
-    const effectiveScreenHeight = inPortrait? screenHeight: screenWidth;
-    const keyboardSpace = (effectiveScreenHeight - frames.endCoordinates.screenY) + this.props.topSpacing;
-
-    this.setState({
-      keyboardSpace,
-      isKeyboardOpened: true
-    }, this.props.onToggle(true, keyboardSpace));
-  }
-
-  resetKeyboardSpace() {
-    this.setState({
-      keyboardSpace: 0,
-      isKeyboardOpened: false
-    }, this.props.onToggle(false, 0));
-  }
-
-  render() {
-    return (
-      <View style={[styles.container, { height: this.state.keyboardSpace }, this.props.style]} />);
-  }
+  return <View style={[styles.container, { height: keyboardSpace }, style]} />;
 }
